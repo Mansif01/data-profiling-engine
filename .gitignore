@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.pyc
+
+# Virtual environment
+venv/
+env/
+ENV/
+
+# Uploaded files -- do not share user data
+uploads/*.csv
+uploads/*.xlsx
+uploads/*.json
+
+# Environment variables and secrets
+.env
+*.env
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+
+# Large data files
+*.csv
+*.xlsx
+data/
+
+# Test outputs
+test_outputs/

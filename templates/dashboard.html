@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Data Quality & Insights Dashboard</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        body { font-family: sans-serif; background: #f4f6f9; padding: 20px; }
+
+        /* Buttons */
+        .header-buttons { margin-bottom: 20px; }
+        .back-btn { display: inline-block; padding: 10px 20px; background: #6c757d; color: white; text-decoration: none; border-radius: 4px; font-weight: bold; }
+        .rel-btn { display: inline-block; padding: 10px 20px; background: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; font-weight: bold; margin-left: 10px; }
+        .rel-btn:hover { background: #138496; }
+
+        .section { background: white; padding: 20px; margin-bottom: 30px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .section h2 { margin-top: 0; border-bottom: 2px solid #eee; padding-bottom: 10px; color: #333; }
+
+        .grid-container { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 20px; }
+        .chart-card { border: 1px solid #eee; padding: 10px; border-radius: 4px; }
+        .chart-title { font-weight: bold; text-align: center; margin-bottom: 10px; color: #555; }
+
+        .tooltip { position: absolute; background: #333; color: #fff; padding: 5px; border-radius: 4px; pointer-events: none; opacity: 0; font-size: 12px; }
+    </style>
+</head>
+<body>
+    <div class="header-buttons">
+        <a href="/" class="back-btn">← Back to Data Table</a>
+        <button id="btn-relationships" class="rel-btn" onclick="toggleRelationships()">🔗 Discover Relationships</button>
+    </div>
+
+    <h1>Data Quality & Insights Dashboard</h1>
+
+    <div id="relationship-section" class="section" style="display: none; border: 2px solid #17a2b8;">
+        <h2>🔗 Correlation Matrix (Heatmap)</h2>
+        <div id="heatmap-container" style="overflow-x: auto; margin-bottom: 30px;"></div>
+
+        <h2>📈 Top Discovered Relationships (Scatter Plots)</h2>
+        <p><i>The system automatically found the strongest correlations and plotted them below.</i></p>
+        <div id="scatter-grid" class="grid-container"></div>
+    </div>
+
+    <div class="section">
+        <h2>⚠️ Missing Values Report</h2>
+        <div id="missing-chart"></div>
+    </div>
+
+    <div class="section">
+        <h2>📉 Outlier Detection (Box Plots)</h2>
+        <p><i>Dots represent outlier values that are statistically far from the norm.</i></p>
+        <div id="outlier-grid" class="grid-container"></div>
+    </div>
+
+    <div id="tooltip" class="tooltip"></div>
+
+    <script>
+        let globalData = null;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const rawData = localStorage.getItem('profileData');
+            if (!rawData) {
+                alert("No data found. Please upload a file first.");
+                window.location.href = "/";
+                return;
+            }
+            globalData = JSON.parse(rawData);
+
+            // Draw default sections
+            drawMissingValues(globalData.profile);
+            drawAllBoxPlots(globalData.profile);
+        });
+
+        // --- BUTTON TOGGLE LOGIC ---
+        let relationshipsDrawn = false;
+        function toggleRelationships() {
+            const section = document.getElementById('relationship-section');
+            if (section.style.display === 'none') {
+                section.style.display = 'block';
+                // Only draw the charts the very first time the button is clicked
+                if (!relationshipsDrawn && globalData.correlations) {
+                    drawHeatmap(globalData.correlations);
+                    drawTopScatterPlots(globalData.correlations, globalData.raw_data);
+                    relationshipsDrawn = true;
+                }
+            } else {
+                section.style.display = 'none';
+            }
+        }
+
+        // --- DRAW HEATMAP ---
+        function drawHeatmap(correlations) {
+            if (!correlations || correlations.length === 0) return;
+
+            const margin = {top: 50, right: 30, bottom: 30, left: 100},
+                  width = 700 - margin.left - margin.right,
+                  height = 500 - margin.top - margin.bottom;
+
+            const svg = d3.select("#heatmap-container").append("svg")
+                .attr("width", width + margin.left + margin.right)
+                .attr("height", height + margin.top + margin.bottom)
+                .append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+            const vars = Array.from(new Set(correlations.map(d => d.x)));
+            const x = d3.scaleBand().range([0, width]).domain(vars).padding(0.05);
+            const y = d3.scaleBand().range([height, 0]).domain(vars).padding(0.05);
+
+            // Color scale: Red (Negative), White (Neutral), Green (Positive)
+            const color = d3.scaleLinear().domain([-1, 0, 1]).range(["#dc3545", "#f8f9fa", "#28a745"]);
+
+            svg.append("g").call(d3.axisTop(x)).selectAll("text").attr("transform", "rotate(-45)").style("text-anchor", "start");
+            svg.append("g").call(d3.axisLeft(y));
+
+            svg.selectAll().data(correlations).enter().append("rect")
+                .attr("x", d => x(d.x)).attr("y", d => y(d.y))
+                .attr("width", x.bandwidth()).attr("height", y.bandwidth())
+                .style("fill", d => color(d.value))
+                .append("title").text(d => `Correlation: ${d.value}`);
+        }
+
+        // --- DRAW AUTOMATIC SCATTER PLOTS ---
+        function drawTopScatterPlots(correlations, rawData) {
+            // 1. Sort correlations to find the strongest ones (ignoring 1.0 self-correlations)
+            const sorted = correlations
+                .filter(d => d.x !== d.y && d.value < 0.99 && d.value > -0.99)
+                .sort((a, b) => Math.abs(b.value) - Math.abs(a.value)); // Sort by absolute strength
+
+            // 2. Get the Top 3 unique pairs
+            const topPairs = [];
+            const seen = new Set();
+            for (let c of sorted) {
+                const pair1 = c.x + "-" + c.y;
+                const pair2 = c.y + "-" + c.x;
+                if (!seen.has(pair1) && !seen.has(pair2)) {
+                    topPairs.push(c);
+                    seen.add(pair1);
+                    if (topPairs.length >= 3) break; // Stop after 3 charts
+                }
+            }
+
+            // 3. Draw a Scatter plot for each pair
+            const container = document.getElementById('scatter-grid');
+            if (topPairs.length === 0) {
+                container.innerHTML = "<p>Not enough numeric data to find relationships.</p>";
+                return;
+            }
+
+            topPairs.forEach(pair => {
+                const id = `scatter-${pair.x.replace(/\W/g,'')}-${pair.y.replace(/\W/g,'')}`;
+                const card = document.createElement('div');
+                card.className = 'chart-card';
+                card.innerHTML = `<div class="chart-title">${pair.x} vs ${pair.y} (Score: ${pair.value})</div><div id="${id}"></div>`;
+                container.appendChild(card);
+
+                drawSingleScatterPlot(id, rawData, pair.x, pair.y);
+            });
+        }
+
+        function drawSingleScatterPlot(id, data, xCol, yCol) {
+            const margin = {top: 10, right: 10, bottom: 40, left: 50},
+                  width = 350 - margin.left - margin.right,
+                  height = 250 - margin.top - margin.bottom;
+
+            const svg = d3.select("#" + id).append("svg")
+                .attr("width", width + margin.left + margin.right)
+                .attr("height", height + margin.top + margin.bottom)
+                .append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+            // Filter out empty rows
+            const validData = data.filter(d => d[xCol] != null && d[yCol] != null);
+
+            // X Axis
+            const x = d3.scaleLinear().domain(d3.extent(validData, d => +d[xCol])).range([0, width]).nice();
+            svg.append("g").attr("transform", `translate(0,${height})`).call(d3.axisBottom(x).ticks(5));
+
+            // Y Axis
+            const y = d3.scaleLinear().domain(d3.extent(validData, d => +d[yCol])).range([height, 0]).nice();
+            svg.append("g").call(d3.axisLeft(y).ticks(5));
+
+            // Dots
+            svg.append('g').selectAll("circle")
+                .data(validData).enter().append("circle")
+                .attr("cx", d => x(+d[xCol]))
+                .attr("cy", d => y(+d[yCol]))
+                .attr("r", 4)
+                .style("fill", "#17a2b8")
+                .style("opacity", 0.6);
+        }
+
+        // --- EXISTING MISSING VALUES CODE ---
+        function drawMissingValues(profile) {
+            const container = document.getElementById('missing-chart');
+            const missingData = Object.entries(profile)
+                .filter(([col, stats]) => stats.missing > 0)
+                .map(([col, stats]) => ({ col: col, count: stats.missing }));
+
+            if (missingData.length === 0) {
+                container.innerHTML = "<h3 style='color:green'>✅ No missing values found!</h3>"; return;
+            }
+
+            const width = 600, height = missingData.length * 40;
+            const svg = d3.select("#missing-chart").append("svg")
+                .attr("width", width + 150).attr("height", height);
+            const x = d3.scaleLinear().domain([0, d3.max(missingData, d => d.count)]).range([0, width]);
+            const y = d3.scaleBand().range([0, height]).domain(missingData.map(d => d.col)).padding(0.2);
+
+            svg.append("g").attr("transform", `translate(120, 0)`).selectAll("rect").data(missingData).enter().append("rect")
+                .attr("y", d => y(d.col)).attr("height", y.bandwidth()).attr("width", d => x(d.count)).attr("fill", "#dc3545");
+            svg.append("g").attr("transform", `translate(120, 0)`).call(d3.axisLeft(y));
+            svg.append("g").attr("transform", `translate(120, 0)`).selectAll("text.label").data(missingData).enter().append("text")
+                .attr("x", d => x(d.count) + 5).attr("y", d => y(d.col) + y.bandwidth()/2 + 4).text(d => `${d.count}`).style("font-size", "12px");
+        }
+
+        // --- EXISTING BOX PLOT CODE ---
+        function drawAllBoxPlots(profile) {
+            const container = document.getElementById('outlier-grid');
+            for (const [col, stats] of Object.entries(profile)) {
+                if (stats.dtype === 'Numeric' && stats.box_plot) {
+                    const card = document.createElement('div');
+                    card.className = 'chart-card';
+                    card.innerHTML = `<div class="chart-title">${col}</div><div id="box-${col.replace(/\W/g, '')}"></div>`;
+                    container.appendChild(card);
+                    drawSingleBoxPlot(`box-${col.replace(/\W/g, '')}`, stats.box_plot);
+                }
+            }
+        }
+
+        function drawSingleBoxPlot(id, stats) {
+            const margin = {top: 10, right: 10, bottom: 30, left: 40}, width = 300 - margin.left - margin.right, height = 150 - margin.top - margin.bottom;
+            const svg = d3.select("#" + id).append("svg").attr("width", width + margin.left + margin.right).attr("height", height + margin.top + margin.bottom).append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+            const min = stats.lower_bound > stats.min ? stats.lower_bound : stats.min;
+            const max = stats.upper_bound < stats.max ? stats.upper_bound : stats.max;
+
+            const y = d3.scaleLinear().domain([stats.min, stats.max]).range([height, 0]);
+            svg.append("g").call(d3.axisLeft(y).ticks(5));
+
+            const center = width / 2; const boxWidth = 50;
+            svg.append("line").attr("x1", center).attr("x2", center).attr("y1", y(min)).attr("y2", y(max)).attr("stroke", "black");
+            svg.append("rect").attr("x", center - boxWidth/2).attr("y", y(stats.q3)).attr("height", (y(stats.q1) - y(stats.q3))).attr("width", boxWidth).attr("stroke", "black").style("fill", "#69b3a2");
+            svg.selectAll("toto").data([min, stats.median, max]).enter().append("line").attr("x1", center - boxWidth/2).attr("x2", center + boxWidth/2).attr("y1", d => y(d)).attr("y2", d => y(d)).attr("stroke", "black");
+
+            const tooltip = document.getElementById("tooltip");
+            svg.selectAll("circle").data(stats.outliers || []).enter().append("circle")
+                .attr("cx", center).attr("cy", d => y(d)).attr("r", 3).style("fill", "red")
+                .on("mouseover", function(event, d) { d3.select(this).attr("r", 6); tooltip.style.opacity = 1; tooltip.innerHTML = "Outlier: " + d; tooltip.style.left = (event.pageX + 10) + "px"; tooltip.style.top = (event.pageY - 10) + "px"; })
+                .on("mouseout", function() { d3.select(this).attr("r", 3); tooltip.style.opacity = 0; });
+        }
+    </script>
+</body>
+</html>

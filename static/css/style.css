@@ -1,0 +1,15 @@
+body { font-family: 'Segoe UI', sans-serif; background-color: #f4f4f9; padding: 20px; }
+.container { max-width: 900px; margin: 0 auto; }
+.card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; }
+h1 { color: #333; }
+button { background: #007bff; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; }
+button:hover { background: #0056b3; }
+table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
+th { background-color: #f8f9fa; }
+/* Type Badges */
+.badge { padding: 4px 8px; border-radius: 4px; font-size: 0.85em; font-weight: bold; }
+.Numeric { background: #e3f2fd; color: #0d47a1; }
+.Categorical { background: #e8f5e9; color: #1b5e20; }
+.Text { background: #fff3e0; color: #e65100; }
+.Boolean { background: #f3e5f5; color: #4a148c; }

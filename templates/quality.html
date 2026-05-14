@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Data Quality</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        body { font-family: sans-serif; background: #f4f6f9; padding: 20px; }
+        .header-buttons { margin-bottom: 20px; display: flex; gap: 10px; }
+        .btn-gray { padding: 10px 20px; background: #6c757d; color: white; text-decoration: none; border-radius: 4px; font-weight: bold; }
+        .btn-blue { padding: 10px 20px; background: #17a2b8; color: white; text-decoration: none; border-radius: 4px; font-weight: bold; }
+
+        .section { background: white; padding: 20px; margin-bottom: 30px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .section h2 { margin-top: 0; border-bottom: 2px solid #eee; padding-bottom: 10px; color: #333; }
+
+        .grid-container { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 20px; }
+        .chart-card { border: 1px solid #eee; padding: 10px; border-radius: 4px; }
+        .chart-title { font-weight: bold; text-align: center; margin-bottom: 10px; color: #555; }
+
+        .tooltip { position: absolute; background: #333; color: #fff; padding: 5px; border-radius: 4px; pointer-events: none; opacity: 0; font-size: 12px; }
+    </style>
+</head>
+<body>
+    <div class="header-buttons">
+        <a href="/" class="btn-gray">← Back to Data Table</a>
+        <a href="/relationships" class="btn-blue">🔗 View Relationships →</a>
+    </div>
+
+    <h1>⚠️ Data Quality & Outliers</h1>
+
+    <div class="section">
+        <h2>Missing Values Report</h2>
+        <div id="missing-chart"></div>
+    </div>
+
+    <div class="section">
+        <h2>📉 Outlier Detection (Box Plots)</h2>
+        <div id="outlier-grid" class="grid-container"></div>
+    </div>
+
+    <div id="tooltip" class="tooltip"></div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const rawData = localStorage.getItem('profileData');
+            if (!rawData) { window.location.href = "/"; return; }
+            const globalData = JSON.parse(rawData);
+
+            drawMissingValues(globalData.profile);
+            drawAllBoxPlots(globalData.profile);
+        });
+
+        function drawMissingValues(profile) {
+            const container = document.getElementById('missing-chart');
+            const missingData = Object.entries(profile).filter(([col, stats]) => stats.missing > 0).map(([col, stats]) => ({ col: col, count: stats.missing }));
+            if (missingData.length === 0) { container.innerHTML = "<h3 style='color:green'>✅ No missing values found!</h3>"; return; }
+
+            const width = 600, height = missingData.length * 40;
+            const svg = d3.select("#missing-chart").append("svg").attr("width", width + 150).attr("height", height);
+            const x = d3.scaleLinear().domain([0, d3.max(missingData, d => d.count)]).range([0, width]);
+            const y = d3.scaleBand().range([0, height]).domain(missingData.map(d => d.col)).padding(0.2);
+
+            svg.append("g").attr("transform", `translate(120, 0)`).selectAll("rect").data(missingData).enter().append("rect").attr("y", d => y(d.col)).attr("height", y.bandwidth()).attr("width", d => x(d.count)).attr("fill", "#dc3545");
+            svg.append("g").attr("transform", `translate(120, 0)`).call(d3.axisLeft(y));
+            svg.append("g").attr("transform", `translate(120, 0)`).selectAll("text.label").data(missingData).enter().append("text").attr("x", d => x(d.count) + 5).attr("y", d => y(d.col) + y.bandwidth()/2 + 4).text(d => `${d.count}`).style("font-size", "12px");
+        }
+
+        function drawAllBoxPlots(profile) {
+            const container = document.getElementById('outlier-grid');
+            for (const [col, stats] of Object.entries(profile)) {
+                if (stats.dtype === 'Numeric' && stats.box_plot) {
+                    const card = document.createElement('div'); card.className = 'chart-card';
+                    card.innerHTML = `<div class="chart-title">${col}</div><div id="box-${col.replace(/\W/g, '')}"></div>`;
+                    container.appendChild(card);
+
+                    const margin = {top: 10, right: 10, bottom: 30, left: 40}, width = 300 - margin.left - margin.right, height = 150 - margin.top - margin.bottom;
+                    const svg = d3.select(`#box-${col.replace(/\W/g, '')}`).append("svg").attr("width", width + margin.left + margin.right).attr("height", height + margin.top + margin.bottom).append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+                    const min = stats.box_plot.lower_bound > stats.box_plot.min ? stats.box_plot.lower_bound : stats.box_plot.min;
+                    const max = stats.box_plot.upper_bound < stats.box_plot.max ? stats.box_plot.upper_bound : stats.box_plot.max;
+
+                    const y = d3.scaleLinear().domain([stats.box_plot.min, stats.box_plot.max]).range([height, 0]);
+                    svg.append("g").call(d3.axisLeft(y).ticks(5));
+
+                    const center = width / 2; const boxWidth = 50;
+                    svg.append("line").attr("x1", center).attr("x2", center).attr("y1", y(min)).attr("y2", y(max)).attr("stroke", "black");
+                    svg.append("rect").attr("x", center - boxWidth/2).attr("y", y(stats.box_plot.q3)).attr("height", (y(stats.box_plot.q1) - y(stats.box_plot.q3))).attr("width", boxWidth).attr("stroke", "black").style("fill", "#69b3a2");
+                    svg.selectAll("toto").data([min, stats.box_plot.median, max]).enter().append("line").attr("x1", center - boxWidth/2).attr("x2", center + boxWidth/2).attr("y1", d => y(d)).attr("y2", d => y(d)).attr("stroke", "black");
+
+                    const tooltip = document.getElementById("tooltip");
+                    svg.selectAll("circle").data(stats.box_plot.outliers || []).enter().append("circle")
+                        .attr("cx", center).attr("cy", d => y(d)).attr("r", 3).style("fill", "red")
+                        .on("mouseover", function(event, d) { d3.select(this).attr("r", 6); tooltip.style.opacity = 1; tooltip.innerHTML = "Outlier: " + d; tooltip.style.left = (event.pageX + 10) + "px"; tooltip.style.top = (event.pageY - 10) + "px"; })
+                        .on("mouseout", function() { d3.select(this).attr("r", 3); tooltip.style.opacity = 0; });
+                }
+            }
+        }
+    </script>
+</body>
+</html>

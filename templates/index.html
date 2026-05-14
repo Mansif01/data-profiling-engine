@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Data Profiling Dashboard</title>
+
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+
+    <style>
+        /* General page styles */
+        body { font-family: sans-serif; background-color: #f8f9fa; margin: 0; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+
+        /* Table Styles */
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background-color: #f1f3f5; }
+        .badge { padding: 5px 10px; border-radius: 20px; font-size: 12px; font-weight: bold; color: white; }
+        .Numeric { background-color: #007bff; }
+        .Categorical { background-color: #28a745; }
+        .Text { background-color: #6c757d; }
+        .Boolean { background-color: #17a2b8; }
+        .Datetime { background-color: #fd7e14; }
+
+        /* Stats Panel */
+        .stats-panel { display: flex; justify-content: space-between; align-items: center; background: #e9ecef; padding: 15px; border-radius: 5px; margin-bottom: 20px; }
+
+        /* New styling for the download button */
+        .btn-download { background-color: #28a745; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        .btn-download:hover { background-color: #218838; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📊 Data Profiling Engine</h1>
+
+        <div class="card">
+            <h3>Upload Dataset (CSV)</h3>
+            <input type="file" id="fileInput" accept=".csv" style="margin-bottom: 10px;">
+            <br>
+            <button onclick="uploadFile()" style="padding: 10px 20px; background: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">Analyze Data</button>
+        </div>
+
+        <div id="results-area" class="card" style="display: none;">
+
+            <div class="stats-panel">
+                <div>
+                    <strong>File:</strong> <span id="filename"></span> |
+                    <strong>Rows:</strong> <span id="row-count"></span> |
+                    <strong>Columns:</strong> <span id="col-count"></span>
+                </div>
+                <div>
+                    <button id="btn-download" class="btn-download">⬇️ Download Cleaned Data</button>
+                </div>
+            </div>
+
+            <table id="type-table">
+                <thead>
+                    <tr>
+                        <th>Column Name</th>
+                        <th>Type</th>
+                        <th>Missing Values</th>
+                        <th>Key Statistics</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="type-body">
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div id="preview-modal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.6); z-index:1000; justify-content:center; align-items:center;">
+        <div style="background:white; padding:30px; border-radius:10px; width:800px; max-width:90%; box-shadow:0 5px 15px rgba(0,0,0,0.3);">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #eee; padding-bottom:10px; margin-bottom:20px;">
+                <h2 style="margin:0;">🔍 Transformation Preview</h2>
+                <button onclick="document.getElementById('preview-modal').style.display='none'" style="background:none; border:none; font-size:24px; cursor:pointer;">&times;</button>
+            </div>
+
+            <div id="preview-text-stats" style="margin-bottom:20px; font-size:16px;">
+            </div>
+
+            <div style="display:flex; justify-content:space-between; gap:20px;">
+                <div style="flex:1; background:#f8f9fa; padding:15px; border-radius:8px; border:1px solid #ddd;">
+                    <h3 style="text-align:center; margin-top:0; color:#dc3545;">Before</h3>
+                    <div id="chart-before" style="text-align: center;"></div>
+                </div>
+                <div style="flex:1; background:#f8f9fa; padding:15px; border-radius:8px; border:1px solid #ddd;">
+                    <h3 style="text-align:center; margin-top:0; color:#28a745;">After</h3>
+                    <div id="chart-after" style="text-align: center;"></div>
+                </div>
+            </div>
+
+            <div style="text-align:right; margin-top:20px;">
+                <button onclick="document.getElementById('preview-modal').style.display='none'" style="padding:10px 20px; border-radius:5px; border:none; background:#6c757d; color:white; cursor:pointer; font-weight:bold;">Cancel Preview</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+
+    <script>
+        document.getElementById('btn-download').addEventListener('click', function() {
+            // Get the filename from the span tag where it is displayed
+            const filename = document.getElementById('filename').innerText;
+
+            if (filename) {
+                // Call the Python route to trigger the download
+                window.location.href = `/download_cleaned_data?filename=${filename}`;
+            } else {
+                alert("No file found to download! Please upload a dataset first.");
+            }
+        });
+    </script>
+</body>
+</html>

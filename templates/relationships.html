@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Relationship Discovery</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        body { font-family: sans-serif; background-color: #f8f9fa; margin: 0; padding: 20px; }
+        .container { max-width: 1400px; margin: 0 auto; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+
+        .header-panel { display: flex; justify-content: space-between; align-items: center; }
+        .btn-back { background: #6c757d; color: white; padding: 10px 15px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
+
+        .simulation-panel { background: #e3f2fd; padding: 15px; border-radius: 8px; border: 1px solid #b6d4fe; display: flex; gap: 15px; align-items: center; margin-bottom: 20px; }
+        .simulation-panel select { padding: 8px; border-radius: 4px; border: 1px solid #ccc; }
+        .btn-simulate { background: #0d6efd; color: white; padding: 8px 15px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+
+        .split-view { display: flex; gap: 20px; }
+        .view-pane { flex: 1; background: white; padding: 15px; border-radius: 8px; border: 1px solid #ddd; text-align: center; }
+
+        /* Scatter Controls */
+        .scatter-controls { margin: 15px 0; padding: 15px; background: #f1f3f5; border-radius: 5px; display: flex; justify-content: center; gap: 20px; align-items: center; border: 1px solid #ddd;}
+        .scatter-controls select { padding: 8px; border-radius: 4px; font-weight: bold; }
+
+        svg { background: white; max-width: 100%; height: auto; }
+        .tooltip { position: absolute; background: rgba(0,0,0,0.8); color: white; padding: 5px 10px; border-radius: 4px; font-size: 12px; pointer-events: none; opacity: 0; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header-panel card">
+            <h1 style="margin:0;">🔗 Relationship Discovery & Correlation Shift</h1>
+            <button class="btn-back" onclick="window.location.href='/'">⬅ Back to Dashboard</button>
+        </div>
+
+        <div class="simulation-panel" id="sim-panel" style="display: none;">
+            <strong>🧪 Simulate a Transformation:</strong>
+            <select id="sim-col"><option value="">Select Numeric Column...</option></select>
+            <select id="sim-action">
+                <option value="drop_na">Drop Missing Rows</option>
+                <option value="fill_mean">Fill with Mean</option>
+                <option value="fill_median">Fill with Median</option>
+                <option value="fill_zero">Fill with 0</option>
+                <option value="cap_outliers">Cap Outliers (Winsorize)</option>
+                <option value="drop_outliers">Drop Outliers</option>
+            </select>
+            <button class="btn-simulate" onclick="runSimulation()" id="sim-btn">Preview Impact</button>
+        </div>
+
+        <h2 style="margin-bottom: 5px;">Correlation Heatmaps</h2>
+        <div class="split-view">
+            <div class="view-pane" id="pane-heatmap-before">
+                <h3 style="color:#dc3545; margin-top:0;">Before</h3>
+                <div id="heatmap-before">Loading...</div>
+            </div>
+            <div class="view-pane" id="pane-heatmap-after" style="display:none;">
+                <h3 style="color:#28a745; margin-top:0;">After</h3>
+                <div id="heatmap-after"></div>
+            </div>
+        </div>
+
+        <h2 style="margin-top: 30px; margin-bottom: 5px;">Scatter Plots</h2>
+        <div class="scatter-controls" id="scatter-controls" style="display:none;">
+            <div>
+                <strong>X-Axis:</strong>
+                <select id="scatter-x" onchange="updateScatterPlots()"></select>
+            </div>
+            <div>
+                <strong>Y-Axis:</strong>
+                <select id="scatter-y" onchange="updateScatterPlots()"></select>
+            </div>
+        </div>
+
+        <div class="split-view">
+            <div class="view-pane" id="pane-scatter-before" style="display:none;">
+                <h3 style="color:#dc3545; margin-top:0;">Before Distribution</h3>
+                <div id="scatter-before"></div>
+            </div>
+            <div class="view-pane" id="pane-scatter-after" style="display:none;">
+                <h3 style="color:#28a745; margin-top:0;">After Distribution</h3>
+                <div id="scatter-after"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="tooltip" class="tooltip"></div>
+
+    <script>
+        let currentRawBefore = [];
+        let currentRawAfter = [];
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const savedData = localStorage.getItem('profileData');
+            if (!savedData) {
+                document.getElementById('heatmap-before').innerHTML = "<p style='color:red;'>No data found. Please upload a file first.</p>";
+                return;
+            }
+
+            const data = JSON.parse(savedData);
+
+            // Populate Dropdowns for numeric columns
+            const numericCols = [];
+            for (const [col, stats] of Object.entries(data.profile)) {
+                if (stats.dtype === 'Numeric') numericCols.push(col);
+            }
+
+            const simColSelect = document.getElementById('sim-col');
+            const xSelect = document.getElementById('scatter-x');
+            const ySelect = document.getElementById('scatter-y');
+
+            numericCols.forEach(col => {
+                simColSelect.add(new Option(col, col));
+                xSelect.add(new Option(col, col));
+                ySelect.add(new Option(col, col));
+            });
+
+            // Setup initial view
+            if (numericCols.length >= 2) {
+                document.getElementById('sim-panel').style.display = 'flex';
+                document.getElementById('scatter-controls').style.display = 'flex';
+                ySelect.selectedIndex = 1; // Default to different X and Y
+
+                document.getElementById('heatmap-before').innerHTML = "";
+                drawHeatmap('heatmap-before', data.correlations);
+
+                currentRawBefore = data.raw_data;
+                document.getElementById('pane-scatter-before').style.display = 'block';
+
+                updateScatterPlots();
+            } else {
+                document.getElementById('heatmap-before').innerHTML = "<p>Need at least 2 numeric columns for relationships.</p>";
+            }
+        });
+
+        async function runSimulation() {
+            const col = document.getElementById('sim-col').value;
+            const action = document.getElementById('sim-action').value;
+            const btn = document.getElementById('sim-btn');
+
+            if(!col) { alert("Select a column first."); return; }
+
+            const savedData = JSON.parse(localStorage.getItem('profileData'));
+            const filename = savedData.filename;
+
+            btn.innerText = "Simulating...";
+            btn.disabled = true;
+
+            try {
+                const response = await fetch('/preview_relationships', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ filename, column: col, action })
+                });
+
+                const result = await response.json();
+                if(result.error) throw new Error(result.error);
+
+                currentRawBefore = result.raw_before;
+                currentRawAfter = result.raw_after;
+
+                document.getElementById('pane-heatmap-after').style.display = 'block';
+                document.getElementById('pane-scatter-after').style.display = 'block';
+
+                document.getElementById('heatmap-before').innerHTML = "";
+                document.getElementById('heatmap-after').innerHTML = "";
+                drawHeatmap('heatmap-before', result.corr_before);
+                drawHeatmap('heatmap-after', result.corr_after);
+
+                updateScatterPlots();
+
+            } catch(e) {
+                alert("Error: " + e.message);
+            } finally {
+                btn.innerText = "Preview Impact";
+                btn.disabled = false;
+            }
+        }
+
+        function updateScatterPlots() {
+            const xCol = document.getElementById('scatter-x').value;
+            const yCol = document.getElementById('scatter-y').value;
+
+            // --- 1. Calculate and Draw BEFORE Plot ---
+            let beforeMinX = d3.min(currentRawBefore, d => +d[xCol]);
+            let beforeMaxX = d3.max(currentRawBefore, d => +d[xCol]);
+            let beforeMinY = d3.min(currentRawBefore, d => +d[yCol]);
+            let beforeMaxY = d3.max(currentRawBefore, d => +d[yCol]);
+
+            // Add 5% padding so dots don't touch the edges
+            let padBeforeX = (beforeMaxX - beforeMinX) * 0.05 || 1;
+            let padBeforeY = (beforeMaxY - beforeMinY) * 0.05 || 1;
+
+            document.getElementById('scatter-before').innerHTML = "";
+            drawScatterPlot('scatter-before', currentRawBefore, xCol, yCol, "#dc3545",
+                            beforeMinX - padBeforeX, beforeMaxX + padBeforeX,
+                            beforeMinY - padBeforeY, beforeMaxY + padBeforeY);
+
+            // --- 2. Calculate and Draw AFTER Plot (Independent Scale) ---
+            if (currentRawAfter.length > 0) {
+                let afterMinX = d3.min(currentRawAfter, d => +d[xCol]);
+                let afterMaxX = d3.max(currentRawAfter, d => +d[xCol]);
+                let afterMinY = d3.min(currentRawAfter, d => +d[yCol]);
+                let afterMaxY = d3.max(currentRawAfter, d => +d[yCol]);
+
+                // Calculate fresh padding for the new, zoomed-in scale
+                let padAfterX = (afterMaxX - afterMinX) * 0.05 || 1;
+                let padAfterY = (afterMaxY - afterMinY) * 0.05 || 1;
+
+                document.getElementById('scatter-after').innerHTML = "";
+                drawScatterPlot('scatter-after', currentRawAfter, xCol, yCol, "#28a745",
+                                afterMinX - padAfterX, afterMaxX + padAfterX,
+                                afterMinY - padAfterY, afterMaxY + padAfterY);
+            }
+        }
+
+        function drawHeatmap(containerId, data) {
+            const margin = {top: 50, right: 0, bottom: 50, left: 80},
+                  width = 450 - margin.left - margin.right,
+                  height = 450 - margin.top - margin.bottom;
+
+            const svg = d3.select("#" + containerId).append("svg")
+                .attr("width", width + margin.left + margin.right)
+                .attr("height", height + margin.top + margin.bottom)
+                .append("g")
+                .attr("transform", `translate(${margin.left},${margin.top})`);
+
+            const vars = Array.from(new Set(data.map(d => d.x)));
+
+            const x = d3.scaleBand().range([ 0, width ]).domain(vars).padding(0.05);
+            svg.append("g").attr("transform", `translate(0, ${height})`)
+               .call(d3.axisBottom(x)).selectAll("text").attr("transform", "rotate(-45)").style("text-anchor", "end");
+
+            const y = d3.scaleBand().range([ height, 0 ]).domain(vars.reverse()).padding(0.05);
+            svg.append("g").call(d3.axisLeft(y));
+
+            const colorScale = d3.scaleSequential().interpolator(d3.interpolateRdBu).domain([1, -1]);
+            const tooltip = d3.select("#tooltip");
+
+            svg.selectAll()
+                .data(data, d => d.x+':'+d.y)
+                .enter().append("rect")
+                .attr("x", d => x(d.x))
+                .attr("y", d => y(d.y))
+                .attr("width", x.bandwidth() )
+                .attr("height", y.bandwidth() )
+                .style("fill", d => colorScale(d.value))
+                .on("mouseover", function(event, d) {
+                    tooltip.style("opacity", 1)
+                           .html(`${d.x} vs ${d.y}<br>Corr: <b>${d.value}</b>`)
+                           .style("left", (event.pageX + 10) + "px")
+                           .style("top", (event.pageY - 10) + "px");
+                    d3.select(this).style("stroke", "black").style("stroke-width", 2);
+                })
+                .on("mouseout", function() {
+                    tooltip.style("opacity", 0);
+                    d3.select(this).style("stroke", "none");
+                });
+        }
+
+        function drawScatterPlot(containerId, data, xCol, yCol, dotColor, minX, maxX, minY, maxY) {
+            const plotData = data.filter(d => d[xCol] != null && d[yCol] != null && !isNaN(d[xCol]) && !isNaN(d[yCol]));
+
+            const margin = {top: 20, right: 30, bottom: 50, left: 60},
+                  width = 450 - margin.left - margin.right,
+                  height = 350 - margin.top - margin.bottom;
+
+            const svg = d3.select("#" + containerId).append("svg")
+                .attr("width", width + margin.left + margin.right)
+                .attr("height", height + margin.top + margin.bottom)
+                .append("g")
+                .attr("transform", `translate(${margin.left},${margin.top})`);
+
+            // Use the calculated Min and Max to build the axes
+            const x = d3.scaleLinear().domain([minX, maxX]).range([ 0, width ]);
+            svg.append("g").attr("transform", `translate(0,${height})`).call(d3.axisBottom(x));
+            svg.append("text").attr("x", width/2).attr("y", height + 35).style("text-anchor", "middle").style("font-weight", "bold").text(xCol);
+
+            const y = d3.scaleLinear().domain([minY, maxY]).range([ height, 0 ]);
+            svg.append("g").call(d3.axisLeft(y));
+            svg.append("text").attr("transform", "rotate(-90)").attr("y", -40).attr("x", -height/2).style("text-anchor", "middle").style("font-weight", "bold").text(yCol);
+
+            // Add dashed zero lines if the data crosses zero
+            if (minY < 0 && maxY > 0) {
+                svg.append("line").attr("x1", 0).attr("x2", width).attr("y1", y(0)).attr("y2", y(0))
+                   .style("stroke", "#adb5bd").style("stroke-dasharray", "4,4");
+            }
+            if (minX < 0 && maxX > 0) {
+                svg.append("line").attr("y1", 0).attr("y2", height).attr("x1", x(0)).attr("x2", x(0))
+                   .style("stroke", "#adb5bd").style("stroke-dasharray", "4,4");
+            }
+
+            // Draw the dots
+            svg.append('g')
+                .selectAll("dot")
+                .data(plotData)
+                .enter().append("circle")
+                .attr("cx", d => x(d[xCol]) )
+                .attr("cy", d => y(d[yCol]) )
+                .attr("r", 4)
+                .style("fill", dotColor)
+                .style("opacity", 0.6)
+                .style("stroke", "white")
+                .style("stroke-width", 0.5);
+        }
+    </script>
+</body>
+</html>
